@@ -1,8 +1,8 @@
 # uuix
 
-A tiny (<1KB) and fast UUID (v4) generator for Crystal
+A tiny, fast, cryptographically secure UUID (v4) generator for Crystal.
 
-> This is the Crystal version of [@lukeed/uuid](https://github.com/lukeed/uuid)
+> Crystal port of [@lukeed/uuid](https://github.com/lukeed/uuid)
 
 ## Installation
 
@@ -21,47 +21,49 @@ A tiny (<1KB) and fast UUID (v4) generator for Crystal
 ```crystal
 require "uuix"
 
-puts UUIX.random # bc524cd7-5ec3-48c4-9bcc-e9013c69dd6e
+# Thread- and fiber-safe convenience API (uses a Mutex-guarded shared pool)
+puts UUIX.random # => "bc524cd7-5ec3-48c4-9bcc-e9013c69dd6e"
+
+# Write directly to an IO without allocating a String
+UUIX.write(STDOUT)
+
+# Raw 16-byte RFC 9562 / RFC 4122 v4 bytes
+bytes = UUIX.random_bytes
+
+# Lock-free instance generator for hot loops or per-fiber/worker use
+gen = UUIX::Generator.new
+puts gen.random
+
+# Custom pool size (at least 16 bytes) or custom Random source (defaults to Random::Secure)
+custom = UUIX::Generator.new(buffer_size: 8192, random: Random::Secure)
+puts custom.random
+
+# Format 16 raw bytes into a canonical v4 UUID string
+puts UUIX.format(Bytes.new(16, 0_u8)) # => "00000000-0000-4000-8000-000000000000"
 ```
 
 ## Benchmarks
 
-Actual version:
+Run with `crystal run --release benchmarks/benchmark.cr`:
 
-> Using String.build (to optimize string generation). Proposed by [Sergey Kuznetsov](https://github.com/skuznetsov) in this [thread](https://forum.crystal-lang.org/t/a-tiny-1kb-fast-and-cryptographically-secure-uuid-v4-generator-for-crystal/1774/6)
+```text
+Crystal 1.22.3 [3462c0774] (2026-11-13)
 
-```bash
-Crystal 1.1.1 [6d9a1d583] (2021-07-26)
+LLVM: 15.0.7
+Default target: aarch64-apple-macosx11.0
 
-LLVM: 10.0.1
-Default target: x86_64-unknown-linux-gnu
-        UUIX:   2.71M (368.51ns) (± 9.29%)  321B/op        fastest
-Crystal UUID:   1.15M (867.45ns) (± 3.78%)  0.0B/op   2.35× slower
+ UUIX::Generator#write  73.99M ( 13.52ns) (± 7.52%)   0.0B/op        fastest
+UUIX::Generator#random  41.83M ( 23.91ns) (± 2.24%)  64.0B/op   1.77× slower
+           UUIX.random  28.24M ( 35.42ns) (± 9.58%)  64.0B/op   2.62× slower
+ UUID.v4 (struct only)   5.71M (175.09ns) (± 5.05%)   0.0B/op  12.95× slower
+          UUID.v4.to_s   4.32M (231.44ns) (± 6.23%)   176B/op  17.12× slower
 ```
 
-Original version:
+## How it works
 
-```bash
-Crystal 0.33.0 [612825a53] (2020-02-14)
-
-LLVM: 8.0.0
-Default target: x86_64-unknown-linux-gnu
-        UUIX: 920.14k (  1.09µs) (± 9.68%)  880B/op        fastest
-Crystal UUID: 647.32k (  1.54µs) (± 7.53%)  0.0B/op   1.42× slower
-```
-
-## Performance
-
-> Taken from https://github.com/lukeed/uuid
-
-The reason why this UUID.V4 implementation is so much faster is two-fold:
-
-1. It composes an output with hexadecimal pairs (from a cached dictionary) instead of single characters.
-2. It allocates a larger Buffer/ArrayBuffer up front (expensive) and slices off chunks as needed (cheap).
-
-The internal ArrayBuffer is 4096 bytes, which supplies **256** `random` invocations.
-
-A larger buffer would result in higher performance over time, but I found this to be a good balance of performance and memory space.
+1. **Compile-time hex-pair lookup table** — 512 bytes of precomputed lowercase hex pairs (`"00"`..`"ff"`), emitting two characters per byte with no runtime table initialization.
+2. **Reusable CSPRNG byte pool** — allocates a 4096-byte `Bytes` buffer once and refills it in place via `Random::Secure.random_bytes`, supplying **256** UUIDs per refill.
+3. **Direct string construction** — writes all 36 ASCII bytes straight into `String.new(36)` (or directly to an `IO` via `write`), avoiding intermediate arrays and `String::Builder`.
 
 ## Contributing
 

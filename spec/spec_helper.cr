@@ -1,2 +1,2 @@
 require "spec"
-require "../src/uuix.cr"
+require "../src/uuix"
